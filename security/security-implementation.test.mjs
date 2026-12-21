@@ -38,12 +38,12 @@ test('server-side filter rejects GET, missing admin role, and missing CSRF token
 test('HTML output encoder compiles and passes Java 8-compatible edge cases', () => {
   const directory = mkdtempSync(join(tmpdir(), 'tender-html-'));
   try {
-    const compile = spawnSync('java', [
-      'com.sun.tools.javac.Main', '-encoding', 'UTF-8', '-source', '8', '-target', '8', '-d', directory,
+    const compile = spawnSync('javac', [
+      '-encoding', 'UTF-8', '-source', '8', '-target', '8', '-d', directory,
       resolve(root, 'src/com/hit/security/HtmlEscaper.java'),
       resolve(root, 'security/java-tests/HtmlEscaperTest.java'),
     ], {encoding: 'utf8'});
-    assert.equal(compile.status, 0, compile.stderr || compile.stdout);
+    assert.equal(compile.status, 0, compile.error?.message || compile.stderr || compile.stdout);
     const run = spawnSync('java', ['-cp', directory, 'HtmlEscaperTest'], {encoding: 'utf8'});
     assert.equal(run.status, 0, run.stderr || run.stdout);
   } finally {
