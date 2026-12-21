@@ -29,9 +29,23 @@ export const RULES = Object.freeze([
     id: 'CSRF-001', severity: 'high', title: 'State-changing servlet linked through GET',
     explanation: 'The link invokes a bid decision or notice removal with GET parameters.',
     advice: 'Use POST with server-verified CSRF tokens and authorization; update the missing servlet implementation.',
-    pattern: /(?:href\s*=\s*["'][^"']*|(?:window\.)?location(?:\.href)?\s*=\s*["'][^"']*|action\s*=\s*["'][^"']*)\b(?:AcceptBidSrv|RejectBidSrv|RemoveNoticeSrv)\?/g,
+    pattern: /<form\b(?:[^"'<>]|"[^"]*"|'[^']*')*>|(?:href\s*=\s*["'][^"']*|(?:window\.)?location(?:\.href)?\s*=\s*["'][^"']*)\b(?:AcceptBidSrv|RejectBidSrv|RemoveNoticeSrv)\?(?=[^"']*["'])/gi,
   },
 ]);
+
+// Inspect attributes as complete tokens, regardless of their order or quoting.
+// Missing or invalid HTML form methods default to GET; POST and dialog do not.
+function isGetAction(match) {
+  if (!/^<form\b/i.test(match)) return true;
+  const attributes = new Map();
+  for (const attribute of match.slice(5, -1).matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+)))?/g)) {
+    const name = attribute[1].toLowerCase();
+    if (!attributes.has(name)) attributes.set(name, attribute[2] ?? attribute[3] ?? attribute[4] ?? '');
+  }
+  const method = (attributes.get('method') ?? '').toLowerCase();
+  if (method === 'post' || method === 'dialog') return false;
+  return /(?:^|\/)(?:AcceptBidSrv|RejectBidSrv|RemoveNoticeSrv)(?:[?#]|$)/.test(attributes.get('action') ?? '');
+}
 
 function snippet(value) {
   return value.replace(/\s+/g, ' ').trim().slice(0, 150);
@@ -41,6 +55,7 @@ export function scanJsp(source, path) {
   const findings = [];
   for (const rule of RULES) {
     for (const match of source.matchAll(rule.pattern)) {
+      if (rule.id === 'CSRF-001' && !isGetAction(match[0])) continue;
       const line = source.slice(0, match.index).split('\n').length;
       findings.push({id: rule.id, severity: rule.severity, title: rule.title,
         path, line, snippet: snippet(match[0]), explanation: rule.explanation, advice: rule.advice});
