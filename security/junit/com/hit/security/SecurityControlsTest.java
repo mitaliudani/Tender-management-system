@@ -1,9 +1,13 @@
 package com.hit.security;
 
 import java.lang.reflect.Proxy;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import javax.servlet.DispatcherType;
 import javax.servlet.FilterChain;
+import javax.servlet.annotation.WebFilter;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
@@ -85,6 +89,17 @@ public class SecurityControlsTest {
         assertEquals("Text &amp; &lt;tag&gt; &quot;quoted&quot; &#39;single&#39;",
                 HtmlEscaper.escape("Text & <tag> \"quoted\" 'single'"));
         assertEquals("नमस्ते", HtmlEscaper.escape("नमस्ते"));
+    }
+
+    @Test
+    public void filterRegistrationProtectsAllThreeRequestRoutes() {
+        WebFilter registration = MutatingActionFilter.class.getAnnotation(WebFilter.class);
+        assertNotNull("Filter must have an active runtime registration", registration);
+        assertEquals(3, registration.urlPatterns().length);
+        assertEquals(new HashSet<>(Arrays.asList("/AcceptBidSrv", "/RejectBidSrv", "/RemoveNoticeSrv")),
+                new HashSet<>(Arrays.asList(registration.urlPatterns())));
+        assertTrue("Filter must apply to incoming requests",
+                Arrays.asList(registration.dispatcherTypes()).contains(DispatcherType.REQUEST));
     }
 
     @Test
