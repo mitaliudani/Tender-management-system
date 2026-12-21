@@ -29,22 +29,64 @@ export const RULES = Object.freeze([
     id: 'CSRF-001', severity: 'high', title: 'State-changing servlet linked through GET',
     explanation: 'The link invokes a bid decision or notice removal with GET parameters.',
     advice: 'Use POST with server-verified CSRF tokens and authorization; update the missing servlet implementation.',
-    pattern: /<form\b(?:[^"'<>]|"[^"]*"|'[^']*')*>|(?:href\s*=\s*["'][^"']*|(?:window\.)?location(?:\.href)?\s*=\s*["'][^"']*)\b(?:AcceptBidSrv|RejectBidSrv|RemoveNoticeSrv)\?(?=[^"']*["'])/gi,
+    pattern: /<\/?form\b(?:[^"'<>]|"[^"]*"|'[^']*')*>|<(?:button|input)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi,
   },
 ]);
 
-// Inspect attributes as complete tokens, regardless of their order or quoting.
-// Missing or invalid HTML form methods default to GET; POST and dialog do not.
-function isGetAction(match) {
-  if (!/^<form\b/i.test(match)) return true;
+// Parse literal HTML attributes. Numeric references are decoded as browsers do.
+// This remains a static signature scanner, not an HTML/JSP execution engine.
+function decodeReferences(value) {
+  return value.replace(/&#(?:x([\da-f]+)|(\d+));?/gi, (reference, hex, dec) => {
+    const point = parseInt(hex ?? dec, hex === undefined ? 10 : 16);
+    return point > 0 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff)
+      ? String.fromCodePoint(point) : '\ufffd';
+  }).replace(/&amp;/gi, '&');
+}
+
+function attributesOf(tag) {
   const attributes = new Map();
-  for (const attribute of match.slice(5, -1).matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+)))?/g)) {
+  const body = tag.replace(/^<\/?[\w-]+/, '').slice(0, -1);
+  for (const attribute of body.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+)))?/g)) {
     const name = attribute[1].toLowerCase();
-    if (!attributes.has(name)) attributes.set(name, attribute[2] ?? attribute[3] ?? attribute[4] ?? '');
+    if (!attributes.has(name)) attributes.set(name, decodeReferences(attribute[2] ?? attribute[3] ?? attribute[4] ?? ''));
   }
-  const method = (attributes.get('method') ?? '').toLowerCase();
-  if (method === 'post' || method === 'dialog') return false;
-  return /(?:^|\/)(?:AcceptBidSrv|RejectBidSrv|RemoveNoticeSrv)(?:[?#]|$)/.test(attributes.get('action') ?? '');
+  return attributes;
+}
+
+const protectedAction = /(?:^|\/)(?:AcceptBidSrv|RejectBidSrv|RemoveNoticeSrv)(?:[?#]|$)/;
+function isGetAction(method, action) {
+  const normalized = (method ?? '').toLowerCase();
+  return normalized !== 'post' && normalized !== 'dialog' && protectedAction.test(action ?? '');
+}
+
+function* csrfMatches(source, tagPattern) {
+  // Match navigation independently: form tags can contain inline handlers.
+  const navigation = /(?:(?<![\w:-])href\s*=\s*|(?<![\w$.])(?:window\.)?location(?:\.href)?\s*=\s*)(["'])(.*?)\1/gi;
+  for (const match of source.matchAll(navigation)) {
+    if (protectedAction.test(decodeReferences(match[2]))) yield match;
+  }
+
+  // Inspect ordinary form actions and literal submit-control overrides.
+  // Explicit external form associations and dynamic JSP expressions need manual review.
+  let form;
+  for (const match of source.matchAll(tagPattern)) {
+    if (/^<\/form\b/i.test(match[0])) { form = undefined; continue; }
+    const attrs = attributesOf(match[0]);
+    if (/^<form\b/i.test(match[0])) {
+      form = attrs;
+      if (isGetAction(attrs.get('method'), attrs.get('action'))) yield match;
+      continue;
+    }
+    const type = (attrs.get('type') ?? '').toLowerCase();
+    const button = /^<button\b/i.test(match[0]);
+    if (button ? ['button', 'reset'].includes(type) : !['submit', 'image'].includes(type)) continue;
+    if (!attrs.has('formmethod') && !attrs.has('formaction')) continue;
+    const owner = attrs.has('form') ? undefined : form;
+    // Without a known owner, only explicit literal method AND action are checked.
+    if (!owner && !(attrs.has('formmethod') && attrs.has('formaction'))) continue;
+    if (isGetAction(attrs.get('formmethod') ?? owner?.get('method'),
+      attrs.get('formaction') ?? owner?.get('action'))) yield match;
+  }
 }
 
 function snippet(value) {
@@ -54,8 +96,7 @@ function snippet(value) {
 export function scanJsp(source, path) {
   const findings = [];
   for (const rule of RULES) {
-    for (const match of source.matchAll(rule.pattern)) {
-      if (rule.id === 'CSRF-001' && !isGetAction(match[0])) continue;
+    for (const match of rule.id === 'CSRF-001' ? csrfMatches(source, rule.pattern) : source.matchAll(rule.pattern)) {
       const line = source.slice(0, match.index).split('\n').length;
       findings.push({id: rule.id, severity: rule.severity, title: rule.title,
         path, line, snippet: snippet(match[0]), explanation: rule.explanation, advice: rule.advice});
