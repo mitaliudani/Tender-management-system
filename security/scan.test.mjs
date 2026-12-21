@@ -32,6 +32,28 @@ test('detects role comparison variants and prefixed or scripted GET actions', ()
   assert.equal(findings.filter(f => f.id === 'CSRF-001').length, 3);
 });
 
+test('distinguishes GET and default forms from POST forms to protected servlets', () => {
+  const cases = [
+    ['<form action="../RejectBidSrv?bid=2" method="post"></form>', 0],
+    ['<FORM METHOD=POST ACTION="/app/AcceptBidSrv?bid=8"></FORM>', 0],
+    ['<form action="RemoveNoticeSrv" method="PoSt"></form>', 0],
+    ['<form action="../RejectBidSrv?bid=2" method="get"></form>', 1],
+    ['<form action="RemoveNoticeSrv"></form>', 1],
+    ['<form method="GET" action="/app/AcceptBidSrv"></form>', 1],
+    ['<form method="invalid" action="RemoveNoticeSrv"></form>', 1],
+    ['<form method="dialog" action="RemoveNoticeSrv"></form>', 0],
+    ['<form title="method=post" action="RemoveNoticeSrv"></form>', 1],
+    ['<form data-method="post" action="RemoveNoticeSrv"></form>', 1],
+    ['<form method="get" action="viewTender.jsp"></form>', 0],
+    ['<a href="./RemoveNoticeSrv?noticeid=3">Delete</a>', 1],
+    ["window.location = '/app/AcceptBidSrv?bid=8';", 1],
+  ];
+  for (const [source, expected] of cases) {
+    assert.equal(scanJsp(source, 'test.jsp').filter(f => f.id === 'CSRF-001').length,
+      expected, source);
+  }
+});
+
 test('recursively scans nested JSP files and ignores build/vendor directories', () => {
   const root = mkdtempSync(join(tmpdir(), 'tender-scan-'));
   try {
